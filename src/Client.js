@@ -1784,9 +1784,16 @@ class Client extends EventEmitter {
         const versionContent = await webCache.resolve(requestedVersion);
 
         if (versionContent) {
+            // Only the first load of each initialize() gets the pinned HTML.
+            // WhatsApp Web updates itself in the page and migrates its
+            // IndexedDB; serving the older pinned version again on a later
+            // reload makes it fail with "Failed to initialize model storage"
+            // and log the session out.
+            let pinnedServed = false;
             await this.pupPage.setRequestInterception(true);
             this.pupPage.on('request', async (req) => {
-                if (req.url() === WhatsWebURL) {
+                if (req.url() === WhatsWebURL && !pinnedServed) {
+                    pinnedServed = true;
                     req.respond({
                         status: 200,
                         contentType: 'text/html',
