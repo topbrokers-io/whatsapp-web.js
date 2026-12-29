@@ -1790,6 +1790,12 @@ class Client extends EventEmitter {
             // reload makes it fail with "Failed to initialize model storage"
             // and log the session out.
             let pinnedServed = false;
+            // With an existing profile the service worker serves the first
+            // load and the request never gets here, so the navigation itself
+            // also has to count as that first load.
+            this.pupPage.on('framenavigated', (frame) => {
+                if (frame.url().startsWith(WhatsWebURL)) pinnedServed = true;
+            });
             await this.pupPage.setRequestInterception(true);
             this.pupPage.on('request', async (req) => {
                 if (req.url() === WhatsWebURL && !pinnedServed) {

@@ -1,4 +1,5 @@
 const assert = require('node:assert/strict');
+const EventEmitter = require('events');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -6,8 +7,10 @@ const Client = require('../src/Client');
 const { WhatsWebURL } = require('../src/util/Constants');
 
 describe('Pinned WhatsApp Web version', function () {
-    it('serves the pinned HTML only on the first load, later reloads reach WhatsApp', async function () {
-        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wwebjs-cache-'));
+    let dir, emit, load;
+
+    beforeEach(async function () {
+        dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wwebjs-cache-'));
         fs.writeFileSync(
             path.join(dir, '2.3000.1.html'),
             '<html>pinned</html>',
@@ -17,32 +20,47 @@ describe('Pinned WhatsApp Web version', function () {
             webVersion: '2.3000.1',
             webVersionCache: { type: 'local', path: dir, strict: true },
         });
-        let onRequest;
-        client.pupPage = {
-            setRequestInterception: async () => {},
-            on: (event, handler) => {
-                if (event === 'request') onRequest = handler;
-            },
-        };
+        const page = new EventEmitter();
+        page.setRequestInterception = async () => {};
+        client.pupPage = page;
         await client.initWebVersionCache();
 
-        const load = async (url) => {
+        emit = (event, arg) => page.emit(event, arg);
+        load = (url) => {
             const result = {};
-            await onRequest({
+            emit('request', {
                 url: () => url,
                 respond: (response) => (result.served = response.body),
                 continue: () => (result.continued = true),
             });
             return result;
         };
+    });
 
-        assert.deepEqual(await load(WhatsWebURL), {
+    afterEach(function () {
+        fs.rmSync(dir, { recursive: true, force: true });
+    });
+
+    it('serves the pinned HTML only on the first load, later reloads reach WhatsApp', function () {
+        assert.deepEqual(load(WhatsWebURL), {
             served: '<html>pinned</html>',
         });
-        assert.deepEqual(await load(WhatsWebURL), { continued: true });
-        assert.deepEqual(await load('https://static.whatsapp.net/x.js'), {
+        assert.deepEqual(load(WhatsWebURL), { continued: true });
+        assert.deepEqual(load('https://static.whatsapp.net/x.js'), {
             continued: true,
         });
-        fs.rmSync(dir, { recursive: true, force: true });
+    });
+
+    it('never serves the pinned HTML once a service worker served the first load', function () {
+        emit('framenavigated', { url: () => 'about:blank' });
+        emit('framenavigated', { url: () => WhatsWebURL });
+        assert.deepEqual(load(WhatsWebURL), { continued: true });
+    });
+
+    it('still serves the pinned HTML after the blank page', function () {
+        emit('framenavigated', { url: () => 'about:blank' });
+        assert.deepEqual(load(WhatsWebURL), {
+            served: '<html>pinned</html>',
+        });
     });
 });
